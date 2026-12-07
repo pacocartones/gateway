@@ -1,0 +1,72 @@
+# Fork-only proof workflow: runs one named Go test several times on one commit.
+name: Proof (repeated Go test)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit SHA to test
+        required: true
+        type: string
+      package:
+        description: Go package, e.g. ./internal/wasm/
+        required: true
+        type: string
+      run:
+        description: Test name regexp for go test -run
+        required: true
+        type: string
+      count:
+        description: How many times to run the test
+        required: false
+        default: "10"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  workflow-lint:
+    name: actionlint and zizmor
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: actionlint
+        run: |
+          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+          ./actionlint -color .github/workflows/proof-repeat.yml
+
+      - name: zizmor
+        run: pipx run zizmor --offline .github/workflows/proof-repeat.yml
+
+  test:
+    name: go test repeated
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout the commit under test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16  # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Run the named test
+        env:
+          PKG: ${{ inputs.package }}
+          RUN: ${{ inputs.run }}
+          COUNT: ${{ inputs.count }}
+        run: |
+          set -o pipefail
+          status=0
+          go test -race -count="$COUNT" -v -run "$RUN" "$PKG" | tee test.log || status=$?
+          echo "pass $(grep -c '^--- PASS' test.log)/$COUNT, fail $(grep -c '^--- FAIL' test.log)/$COUNT"
+          exit "$status"
